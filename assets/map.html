@@ -1,0 +1,148 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+ html,body,#m{margin:0;height:100%;background:#000}
+ .leaflet-control-attribution{background:rgba(0,0,0,.55)!important;color:#666!important;font-size:8px}
+ .leaflet-control-attribution a{color:#777!important}
+ .inv .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6)}
+ .me{width:18px;height:18px;border-radius:50%;background:#5AC8FA;border:3px solid #000;box-shadow:0 0 0 2px #5AC8FA66}
+ #off{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#444;font:14px sans-serif}
+ #info{position:absolute;left:8px;top:8px;z-index:1000;display:none;background:rgba(20,28,44,.92);color:#fff;
+   font:600 16px sans-serif;padding:8px 12px;border-radius:12px;border:1px solid #3b4860;max-width:70%}
+ #info small{display:block;color:#cfd6e2;font:500 12px sans-serif;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #info b{color:#5AC8FA}
+ #res{position:absolute;left:8px;right:8px;top:8px;z-index:1001;display:none;background:rgba(14,18,28,.97);
+   border-radius:14px;border:1px solid #3b4860;max-height:85%;overflow:auto}
+ #res div{color:#fff;font:500 16px sans-serif;padding:12px 14px;border-bottom:1px solid #26304a}
+ #res div small{display:block;color:#aab4c6;font:13px sans-serif}
+ #res .x{color:#ff8a80;text-align:center}
+</style></head>
+<body><div id="m"></div><div id="off">Φόρτωση χάρτη…</div><div id="info"></div><div id="res"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// 0 Esri σκούρο γκρι, 1 OSM σκούρος (αντιστροφή), 2 Esri δορυφόρος, 3 OSM κανονικός
+var STYLES=[
+ {u:'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',o:{maxZoom:16,attribution:'© Esri'},
+  ref:'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}'},
+ {u:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',o:{maxZoom:19,attribution:'© OpenStreetMap'},inv:true},
+ {u:'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',o:{maxZoom:19,attribution:'© Esri'}},
+ {u:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',o:{maxZoom:19,attribution:'© OpenStreetMap'}}
+];
+var FALLBACK=[1,0,0,0];
+var map=null, me=null, follow=true, z=16, cur=Math.min(__STYLE__,3), layers=[], errs=0, oks=0, tried={};
+function useStyle(i){
+  cur=i; tried[i]=true; errs=0; oks=0;
+  layers.forEach(function(l){map.removeLayer(l);}); layers=[];
+  var st=STYLES[i];
+  document.body.className = st.inv ? 'inv' : '';
+  var l=L.tileLayer(st.u,st.o);
+  l.on('tileerror',function(){ errs++; if(errs>=6 && oks==0){ var n=FALLBACK[cur]; if(!tried[n]) useStyle(n); else { for(var k=0;k<STYLES.length;k++) if(!tried[k]){useStyle(k);return;} } } });
+  l.on('tileload',function(){ oks++; document.getElementById('off').style.display='none'; });
+  l.addTo(map); layers.push(l);
+  if(st.ref){ var r=L.tileLayer(st.ref,{maxZoom:16}); r.addTo(map); layers.push(r); }
+}
+function init(){
+  if(typeof L==='undefined'){ document.getElementById('off').textContent='Χάρτης χωρίς σύνδεση'; setTimeout(function(){location.reload();},15000); return; }
+  map=L.map('m',{zoomControl:false,attributionControl:true}).setView([39.639,22.419],13);
+  var gr='<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8" viewBox="0 0 27 18" style="vertical-align:baseline;margin-right:3px">'
+   +'<rect width="27" height="18" fill="#0D5EAF"/><g fill="#fff"><rect y="2" width="27" height="2"/><rect y="6" width="27" height="2"/>'
+   +'<rect y="10" width="27" height="2"/><rect y="14" width="27" height="2"/></g><rect width="10" height="10" fill="#0D5EAF"/>'
+   +'<rect x="4" width="2" height="10" fill="#fff"/><rect y="4" width="10" height="2" fill="#fff"/></svg>';
+  map.attributionControl.setPrefix(gr+'Leaflet');
+  map.on('dragstart',function(){follow=false;});
+  map.on('zoomend',function(){z=map.getZoom();});
+  map.on('click',function(){ try{ CarHome.tap(); }catch(e){} });
+  useStyle(cur);
+}
+function setPos(lat,lon,spd){
+  if(!map) return;
+  if(!me){ me=L.marker([lat,lon],{icon:L.divIcon({className:'',html:'<div class="me"></div>',iconSize:[24,24]})}).addTo(map); map.setView([lat,lon],z); }
+  else me.setLatLng([lat,lon]);
+  var zz = spd>90?14:(spd>50?15:16);
+  if(follow) map.setView([lat,lon], (z>=14&&z<=16)?zz:z, {animate:true});
+}
+function recenter(){ follow=true; if(me) map.setView(me.getLatLng(),16); }
+
+// ---------------- προορισμός και διαδρομή (Nominatim + OSRM, χωρίς κλειδί)
+var dest=null, destMark=null, routeLine=null, destName='', lastRouteAt=0, lastRouteFrom=null;
+function esc(t){ return String(t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+function showResults(list,q){
+  var r=document.getElementById('res');
+  if(!list.length){ r.innerHTML='<div>Δεν βρέθηκε «'+esc(q)+'»</div><div class="x" onclick="hideRes()">Κλείσιμο</div>'; return; }
+  var h='';
+  list.forEach(function(p){
+    h+='<div onclick="pick('+p.lat+','+p.lon+',\''+esc(p.name).replace(/'/g,'')+'\')">'+esc(p.name)+'<small>'+esc(p.sub)+'</small></div>';
+  });
+  r.innerHTML=h+'<div class="x" onclick="hideRes()">Κλείσιμο</div>';
+}
+function search(q){
+  var r=document.getElementById('res');
+  r.style.display='block'; r.innerHTML='<div>Αναζήτηση «'+esc(q)+'»…</div>';
+  var c=me?me.getLatLng():map.getCenter();
+  var nom='https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=el&q='+encodeURIComponent(q)
+    +'&viewbox='+(c.lng-1.5)+','+(c.lat+1.5)+','+(c.lng+1.5)+','+(c.lat-1.5);
+  var pho='https://photon.komoot.io/api/?limit=6&q='+encodeURIComponent(q)+'&lat='+c.lat+'&lon='+c.lng;
+  fetch(nom).then(function(x){ if(!x.ok) throw new Error('HTTP '+x.status); return x.json(); }).then(function(a){
+    if(!a.length) throw new Error('κενό');
+    showResults(a.map(function(p){ var parts=p.display_name.split(','); return {lat:p.lat,lon:p.lon,name:parts[0],sub:parts.slice(1,4).join(',')}; }),q);
+  }).catch(function(e1){
+    fetch(pho).then(function(x){ if(!x.ok) throw new Error('HTTP '+x.status); return x.json(); }).then(function(j){
+      showResults((j.features||[]).map(function(f){ var pr=f.properties||{};
+        return {lat:f.geometry.coordinates[1],lon:f.geometry.coordinates[0],name:pr.name||pr.street||q,
+          sub:[pr.street,pr.city||pr.town||pr.village,pr.country].filter(Boolean).join(', ')}; }),q);
+    }).catch(function(e2){
+      r.innerHTML='<div>Η αναζήτηση απέτυχε<small>'+esc(e1.message)+' / '+esc(e2.message)+'</small></div><div class="x" onclick="hideRes()">Κλείσιμο</div>';
+    });
+  });
+}
+function hideRes(){ document.getElementById('res').style.display='none'; }
+function pick(lat,lon,name){ hideRes(); setDest(lat,lon,name); }
+function setDest(lat,lon,name){
+  dest=L.latLng(lat,lon); destName=name||'Προορισμός';
+  if(destMark) map.removeLayer(destMark);
+  destMark=L.circleMarker(dest,{radius:9,color:'#fff',weight:3,fillColor:'#FF453A',fillOpacity:1}).addTo(map);
+  try{ CarHome.dest(lat,lon,destName); }catch(e){}
+  route(true);
+}
+function clearRoute(){
+  dest=null; if(destMark) map.removeLayer(destMark); if(routeLine) map.removeLayer(routeLine);
+  destMark=routeLine=null; document.getElementById('info').style.display='none';
+  try{ CarHome.dest(0,0,''); }catch(e){}
+}
+function fmtDur(s){ var m=Math.round(s/60); return m<60? m+'′' : Math.floor(m/60)+' ώ '+(m%60)+'′'; }
+function infoMsg(t){ var i=document.getElementById('info'); i.innerHTML=t+' <span onclick="clearRoute()" style="margin-left:10px;color:#ff8a80">✕</span>'; i.style.display='block'; }
+function drawRoute(rt,fit){
+  var pts=rt.geometry.coordinates.map(function(c){return [c[1],c[0]];});
+  if(routeLine) map.removeLayer(routeLine);
+  routeLine=L.layerGroup([L.polyline(pts,{color:'#0b3d91',weight:10,opacity:.9}),L.polyline(pts,{color:'#5AC8FA',weight:6,opacity:1})]).addTo(map);
+  var km=rt.distance/1000;
+  infoMsg('<b>'+(km<10?km.toFixed(1):Math.round(km))+' km</b> · '+fmtDur(rt.duration)+'<small>'+esc(destName)+'</small>');
+  if(fit){ follow=false; map.fitBounds(L.latLngBounds(pts),{padding:[30,30]}); setTimeout(function(){follow=true;},12000); }
+}
+function route(fit){
+  if(!dest) return;
+  var from=me?me.getLatLng():map.getCenter();
+  lastRouteAt=Date.now(); lastRouteFrom=from;
+  if(fit) infoMsg('Υπολογισμός διαδρομής…<small>'+esc(destName)+'</small>');
+  var path='/route/v1/driving/'+from.lng+','+from.lat+';'+dest.lng+','+dest.lat+'?overview=full&geometries=geojson';
+  var servers=['https://router.project-osrm.org','https://routing.openstreetmap.de/routed-car'];
+  function tryServer(i,errs){
+    if(i>=servers.length){ if(fit) infoMsg('Η διαδρομή απέτυχε<small>'+esc(errs.join(' / '))+'</small>'); return; }
+    fetch(servers[i]+path).then(function(x){ if(!x.ok) throw new Error('HTTP '+x.status); return x.json(); }).then(function(j){
+      if(!j.routes||!j.routes.length) throw new Error(j.code||'χωρίς διαδρομή');
+      drawRoute(j.routes[0],fit);
+    }).catch(function(e){ errs.push(e.message); tryServer(i+1,errs); });
+  }
+  tryServer(0,[]);
+}
+// ξαναϋπολογισμός όσο κινείσαι (κάθε 60 δ ή 300 m)
+setInterval(function(){
+  if(!dest||!me) return;
+  var p=me.getLatLng();
+  if(p.distanceTo(dest)<40){ clearRoute(); return; }
+  if(Date.now()-lastRouteAt>60000 || (lastRouteFrom && p.distanceTo(lastRouteFrom)>300)) route(false);
+},5000);
+init();
+</script></body></html>

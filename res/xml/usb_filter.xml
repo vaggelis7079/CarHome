@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Συνηθισμένα chip USB-σειριακής που έχουν τα TPMS dongles -->
+    <usb-device vendor-id="6790" />   <!-- 0x1A86 CH340/CH341 -->
+    <usb-device vendor-id="4292" />   <!-- 0x10C4 CP210x -->
+    <usb-device vendor-id="1027" />   <!-- 0x0403 FTDI -->
+    <usb-device vendor-id="1659" />   <!-- 0x067B PL2303 -->
+    <usb-device vendor-id="1155" />   <!-- 0x0483 STM32 CDC -->
+    <usb-device vendor-id="4660" />   <!-- 0x1234 γενικά κινέζικα -->
+    <usb-device vendor-id="1046" />   <!-- 0x0416 Winbond/Nuvoton -->
+    <usb-device vendor-id="9025" />   <!-- 0x2341 Arduino -->
+    <usb-device vendor-id="10755" />  <!-- 0x2A03 Arduino.org -->
+</resources>
