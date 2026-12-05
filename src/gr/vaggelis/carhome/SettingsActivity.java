@@ -198,6 +198,8 @@ public class SettingsActivity extends Activity {
                 double[] mv = Car.tiltMv;
                 if (mv == null || System.currentTimeMillis() - Car.tiltAt > 5000) return "δεν έρχονται δεδομένα ACC από το Arduino ›";
                 String s = String.format(java.util.Locale.US, "X=%.0f Y=%.0f Z=%.0f mV", mv[0], mv[1], mv[2]);
+                if (!Double.isNaN(Car.tiltNoiseMv)) s += String.format(java.util.Locale.US, " · θόρυβος %.0f mV", Car.tiltNoiseMv);
+                if (Car.tiltParked) s += " · σταματημένο (ένδειξη κλειδωμένη)";
                 if (Double.isNaN(Car.tiltPitch)) return s + " · πάτα για μηδενισμό ›";
                 return s + String.format(java.util.Locale.US, " · ανηφόρα %.1f° · πλάγια %.1f° ›", Car.tiltPitch, Car.tiltRoll);
             }

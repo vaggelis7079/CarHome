@@ -462,19 +462,65 @@ public final class Car {
     private static double dot(double[] a, double[] b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
     private static double lastPostPitch = Double.NaN, lastPostRoll = Double.NaN;
+    // φίλτρο θορύβου: διάμεσος 5 δειγμάτων ανά άξονα (κόβει τις μεμονωμένες «σπίθες» του ADC)
+    private static final double[][] medBuf = new double[3][5];
+    private static int medN = 0, medI = 0;
+    /** Θόρυβος αισθητήρα (τυπική απόκλιση σε mV, μέγιστη από τους 3 άξονες) — για διάγνωση στις ρυθμίσεις. */
+    public static volatile double tiltNoiseMv = Double.NaN;
+    private static final double[][] nzBuf = new double[3][40];
+    private static int nzN = 0, nzI = 0;
+    // «ακίνητο» αμάξι: η ένδειξη κρατιέται σταθερή και αλλάζει μόνο αν η κλίση αλλάξει πραγματικά
+    private static double rawPitch = Double.NaN, rawRoll = Double.NaN;
+    private static long devSince = 0;
+    public static volatile boolean tiltParked = false;
+
+    private static double median5(double[] b, int n) {
+        double[] c = java.util.Arrays.copyOf(b, n);
+        java.util.Arrays.sort(c);
+        return c[n / 2];
+    }
+
+    /** Κινείται το αμάξι; (ταχύτητα από καντράν ή GPS) */
+    private static boolean carMoving() {
+        double sp = fresh("speed") ? get("speed") : Double.NaN;
+        double gs = fresh("gps_speed") ? get("gps_speed") : Double.NaN;
+        return (!Double.isNaN(sp) && sp >= 3) || (!Double.isNaN(gs) && gs >= 5);
+    }
+
     private static boolean parseAcc(String line) {
         String[] p = line.trim().split(",");
         if (p.length < 4) return false;
         double[] mv = new double[3];
         try { for (int i = 0; i < 3; i++) mv[i] = Double.parseDouble(p[i + 1].trim()); } catch (Throwable t) { return false; }
         tiltMv = mv;
-        double[] g = {(mv[0] - 1650.0) / 330.0, (mv[1] - 1650.0) / 330.0, (mv[2] - 1650.0) / 330.0};
+        // θόρυβος (πριν το φίλτρο, για να φαίνεται τι στέλνει ο αισθητήρας)
+        for (int i = 0; i < 3; i++) nzBuf[i][nzI] = mv[i];
+        nzI = (nzI + 1) % 40; if (nzN < 40) nzN++;
+        if (nzN >= 10) {
+            double worst = 0;
+            for (int i = 0; i < 3; i++) {
+                double m = 0; for (int k = 0; k < nzN; k++) m += nzBuf[i][k]; m /= nzN;
+                double v = 0; for (int k = 0; k < nzN; k++) v += (nzBuf[i][k] - m) * (nzBuf[i][k] - m);
+                worst = Math.max(worst, Math.sqrt(v / nzN));
+            }
+            tiltNoiseMv = worst;
+        }
+        // διάμεσος 5
+        for (int i = 0; i < 3; i++) medBuf[i][medI] = mv[i];
+        medI = (medI + 1) % 5; if (medN < 5) medN++;
+        double[] md = new double[3];
+        for (int i = 0; i < 3; i++) md[i] = median5(medBuf[i], medN);
+        double[] g = {(md[0] - 1650.0) / 330.0, (md[1] - 1650.0) / 330.0, (md[2] - 1650.0) / 330.0};
+        boolean moving = carMoving();
+        tiltParked = !moving;
+        double a = moving ? 0.08 : 0.02;   // σταματημένο: πολύ πιο αργό φίλτρο
         synchronized (V) {
             if (gF == null) gF = g.clone();
-            else for (int i = 0; i < 3; i++) gF[i] = gF[i] * 0.92 + g[i] * 0.08;
+            else for (int i = 0; i < 3; i++) gF[i] = gF[i] * (1 - a) + g[i] * a;
         }
         tiltAt = System.currentTimeMillis();
         computeTilt();
+        holdTilt(moving);
         trackTiltMax();
         // ξαναζωγραφίζει την οθόνη μόνο αν άλλαξε αισθητά η κλίση (αλλιώς πνίγεται το UI)
         if (Double.isNaN(tiltPitch) || Double.isNaN(lastPostPitch) || Math.abs(tiltPitch - lastPostPitch) >= 0.3 || Math.abs(tiltRoll - lastPostRoll) >= 0.3) {
@@ -483,6 +529,25 @@ public final class Car {
         }
         return true;
     }
+
+    /** Η computeTilt γράφει την «ωμή» κλίση· εδώ βγαίνει αυτή που δείχνεται.
+     *  Σε κίνηση: απευθείας. Σταματημένο: μένει σταθερή, αλλάζει μόνο αν η διαφορά
+     *  ξεπεράσει 1,5° συνεχόμενα για 3 δλ (π.χ. μπήκε κόσμος, φόρτωμα, γρύλος). */
+    private static void holdTilt(boolean moving) {
+        rawPitch = tiltPitch; rawRoll = tiltRoll;
+        if (Double.isNaN(rawPitch) || Double.isNaN(rawRoll)) { shownPitch = shownRoll = Double.NaN; devSince = 0; return; }
+        long now = System.currentTimeMillis();
+        if (moving || Double.isNaN(shownPitch) || Double.isNaN(shownRoll)) {
+            shownPitch = rawPitch; shownRoll = rawRoll; devSince = 0;
+        } else {
+            boolean dev = Math.abs(rawPitch - shownPitch) >= 1.5 || Math.abs(rawRoll - shownRoll) >= 1.5;
+            if (!dev) devSince = 0;
+            else if (devSince == 0) devSince = now;
+            else if (now - devSince >= 3000) { shownPitch = rawPitch; shownRoll = rawRoll; devSince = 0; }
+        }
+        tiltPitch = shownPitch; tiltRoll = shownRoll;
+    }
+    private static double shownPitch = Double.NaN, shownRoll = Double.NaN;
 
     /** Μέγιστες κλίσεις που έχει φτάσει το αμάξι (μοίρες, θετικές τιμές): δεξιά χαμηλά, αριστερά χαμηλά, ανηφόρα, κατηφόρα. */
     public static volatile float maxRollR = 0, maxRollL = 0, maxPitchU = 0, maxPitchD = 0;
@@ -549,6 +614,8 @@ public final class Car {
         if (u == null || System.currentTimeMillis() - tiltAt > 5000) return false;
         Prefs.sp(app).edit().putFloat("tilt_g0x", (float) u[0]).putFloat("tilt_g0y", (float) u[1]).putFloat("tilt_g0z", (float) u[2]).apply();
         computeTilt();
+        shownPitch = shownRoll = Double.NaN;
+        holdTilt(true);
         changed();
         return true;
     }
